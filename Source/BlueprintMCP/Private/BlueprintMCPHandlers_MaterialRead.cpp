@@ -29,6 +29,8 @@
 #include "Serialization/JsonSerializer.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
+#include "MaterialShared.h"
+#include "SceneTypes.h"
 
 // ============================================================
 // HandleListMaterials — list Material and MaterialInstance assets
@@ -932,8 +934,8 @@ FString FBlueprintMCPServer::HandleValidateMaterial(const FString& Body)
 	bool bValid = true;
 
 	// Check for compilation errors via FMaterialResource on current platform
-	FMaterialResource* Resource = Material->GetMaterialResource(GMaxRHIShaderPlatform);
-	if (Resource)
+	const FMaterialResource* Resource =
+		Material->GetMaterialResource(GMaxRHIFeatureLevel, EMaterialQualityLevel::High);
 	{
 		const TArray<FString>& CompileErrors = Resource->GetCompileErrors();
 		for (const FString& Err : CompileErrors)

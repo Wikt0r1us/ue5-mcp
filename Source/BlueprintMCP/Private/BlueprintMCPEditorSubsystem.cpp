@@ -24,10 +24,14 @@ void UBlueprintMCPEditorSubsystem::Initialize(FSubsystemCollectionBase& Collecti
 		FAssetRegistryModule& ARM = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry");
 		IAssetRegistry& AR = ARM.Get();
 
-		if (AR.IsGathering())
+		if (AR.IsLoadingAssets())
 		{
 			OnFilesLoadedHandle = AR.OnFilesLoaded().AddUObject(
 				this, &UBlueprintMCPEditorSubsystem::HandleAssetRegistryReady);
+		}
+		else
+		{
+			HandleAssetRegistryReady();
 		}
 	}
 	else

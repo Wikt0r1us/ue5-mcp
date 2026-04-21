@@ -480,64 +480,61 @@ bool FBlueprintMCPServer::Start(int32 InPort, bool bEditorMode)
 	// Lambda that creates a queued handler — dispatches work to main thread
 	auto QueuedHandler = [this](const FString& Endpoint)
 	{
-		return FHttpRequestHandler::CreateLambda(
-			[this, Endpoint](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		return [this, Endpoint](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			TSharedPtr<FPendingRequest> Req = MakeShared<FPendingRequest>();
+			Req->Endpoint = Endpoint;
+			Req->QueryParams = Request.QueryParams;
+			// Capture POST body as UTF-8 string
+			if (Request.Body.Num() > 0)
 			{
-				TSharedPtr<FPendingRequest> Req = MakeShared<FPendingRequest>();
-				Req->Endpoint = Endpoint;
-				Req->QueryParams = Request.QueryParams;
-				// Capture POST body as UTF-8 string
-				if (Request.Body.Num() > 0)
-				{
-					TArray<uint8> NullTerminated(Request.Body);
-					NullTerminated.Add(0);
-					Req->Body = UTF8_TO_TCHAR((const ANSICHAR*)NullTerminated.GetData());
-				}
-				Req->OnComplete = OnComplete;
-				RequestQueue.Enqueue(Req);
-				return true;
-			});
+				TArray<uint8> NullTerminated(Request.Body);
+				NullTerminated.Add(0);
+				Req->Body = UTF8_TO_TCHAR((const ANSICHAR*)NullTerminated.GetData());
+			}
+			Req->OnComplete = OnComplete;
+			RequestQueue.Enqueue(Req);
+			return true;
+		};
 	};
 
 	// /api/health — answered directly on HTTP thread (no asset access)
 	Router->BindRoute(FHttpPath(TEXT("/api/health")), EHttpServerRequestVerbs::VERB_GET,
-		FHttpRequestHandler::CreateLambda(
-			[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
-			{
-				TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
-				J->SetStringField(TEXT("status"), TEXT("ok"));
-				J->SetStringField(TEXT("mode"), bIsEditor ? TEXT("editor") : TEXT("commandlet"));
-				J->SetNumberField(TEXT("blueprintCount"), AllBlueprintAssets.Num());
-				J->SetNumberField(TEXT("mapCount"), AllMapAssets.Num());
-				J->SetNumberField(TEXT("materialCount"), AllMaterialAssets.Num());
-				J->SetNumberField(TEXT("materialInstanceCount"), AllMaterialInstanceAssets.Num());
-				J->SetNumberField(TEXT("materialFunctionCount"), AllMaterialFunctionAssets.Num());
-				TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
-					JsonToString(J), TEXT("application/json"));
-				OnComplete(MoveTemp(R));
-				return true;
-			}));
+		[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("status"), TEXT("ok"));
+			J->SetStringField(TEXT("mode"), bIsEditor ? TEXT("editor") : TEXT("commandlet"));
+			J->SetNumberField(TEXT("blueprintCount"), AllBlueprintAssets.Num());
+			J->SetNumberField(TEXT("mapCount"), AllMapAssets.Num());
+			J->SetNumberField(TEXT("materialCount"), AllMaterialAssets.Num());
+			J->SetNumberField(TEXT("materialInstanceCount"), AllMaterialInstanceAssets.Num());
+			J->SetNumberField(TEXT("materialFunctionCount"), AllMaterialFunctionAssets.Num());
+			TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
+				JsonToString(J), TEXT("application/json"));
+			OnComplete(MoveTemp(R));
+			return true;
+		});
 
 	// /api/shutdown — request graceful engine exit (commandlet only)
 	Router->BindRoute(FHttpPath(TEXT("/api/shutdown")), EHttpServerRequestVerbs::VERB_POST,
-		FHttpRequestHandler::CreateLambda(
-			[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+			if (bIsEditor)
 			{
-				TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
-				if (bIsEditor)
-				{
-					J->SetStringField(TEXT("error"), TEXT("Cannot shut down the editor's MCP server."));
-				}
-				else
-				{
-					J->SetStringField(TEXT("status"), TEXT("shutting_down"));
-					RequestEngineExit(TEXT("BlueprintMCP /api/shutdown"));
-				}
-				TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
-					JsonToString(J), TEXT("application/json"));
-				OnComplete(MoveTemp(R));
-				return true;
-			}));
+				J->SetStringField(TEXT("error"), TEXT("Cannot shut down the editor's MCP server."));
+			}
+			else
+			{
+				J->SetStringField(TEXT("status"), TEXT("shutting_down"));
+				RequestEngineExit(TEXT("BlueprintMCP /api/shutdown"));
+			}
+			TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
+				JsonToString(J), TEXT("application/json"));
+			OnComplete(MoveTemp(R));
+			return true;
+		});
 
 	// /api/rescan — re-scan asset registry and refresh cached asset lists (game thread)
 	Router->BindRoute(FHttpPath(TEXT("/api/rescan")), EHttpServerRequestVerbs::VERB_POST,
@@ -545,15 +542,14 @@ bool FBlueprintMCPServer::Start(int32 InPort, bool bEditorMode)
 
 	// /api/list — answered directly (only reads immutable asset list)
 	Router->BindRoute(FHttpPath(TEXT("/api/list")), EHttpServerRequestVerbs::VERB_GET,
-		FHttpRequestHandler::CreateLambda(
-			[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
-			{
-				FString Resp = HandleList(Request.QueryParams);
-				TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
-					Resp, TEXT("application/json"));
-				OnComplete(MoveTemp(R));
-				return true;
-			}));
+		[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			FString Resp = HandleList(Request.QueryParams);
+			TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
+				Resp, TEXT("application/json"));
+			OnComplete(MoveTemp(R));
+			return true;
+		});
 
 	// Queued (need main thread for LoadObject)
 	Router->BindRoute(FHttpPath(TEXT("/api/blueprint")), EHttpServerRequestVerbs::VERB_GET,
@@ -687,15 +683,14 @@ bool FBlueprintMCPServer::Start(int32 InPort, bool bEditorMode)
 
 	// Material read-only tools (Phase 1)
 	Router->BindRoute(FHttpPath(TEXT("/api/materials")), EHttpServerRequestVerbs::VERB_GET,
-		FHttpRequestHandler::CreateLambda(
-			[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
-			{
-				FString Resp = HandleListMaterials(Request.QueryParams);
-				TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
-					Resp, TEXT("application/json"));
-				OnComplete(MoveTemp(R));
-				return true;
-			}));
+		[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			FString Resp = HandleListMaterials(Request.QueryParams);
+			TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
+				Resp, TEXT("application/json"));
+			OnComplete(MoveTemp(R));
+			return true;
+		});
 	Router->BindRoute(FHttpPath(TEXT("/api/material")), EHttpServerRequestVerbs::VERB_GET,
 		QueuedHandler(TEXT("getMaterial")));
 	Router->BindRoute(FHttpPath(TEXT("/api/material-graph")), EHttpServerRequestVerbs::VERB_GET,
@@ -737,15 +732,14 @@ bool FBlueprintMCPServer::Start(int32 InPort, bool bEditorMode)
 
 	// Material function tools (Phase 4)
 	Router->BindRoute(FHttpPath(TEXT("/api/material-functions")), EHttpServerRequestVerbs::VERB_GET,
-		FHttpRequestHandler::CreateLambda(
-			[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
-			{
-				FString Resp = HandleListMaterialFunctions(Request.QueryParams);
-				TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
-					Resp, TEXT("application/json"));
-				OnComplete(MoveTemp(R));
-				return true;
-			}));
+		[this](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete)
+		{
+			FString Resp = HandleListMaterialFunctions(Request.QueryParams);
+			TUniquePtr<FHttpServerResponse> R = FHttpServerResponse::Create(
+				Resp, TEXT("application/json"));
+			OnComplete(MoveTemp(R));
+			return true;
+		});
 	Router->BindRoute(FHttpPath(TEXT("/api/material-function")), EHttpServerRequestVerbs::VERB_GET,
 		QueuedHandler(TEXT("getMaterialFunction")));
 	Router->BindRoute(FHttpPath(TEXT("/api/create-material-function")), EHttpServerRequestVerbs::VERB_POST,
